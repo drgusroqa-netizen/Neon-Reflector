@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>عاكس النيون - Neon Reflector</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            margin: 0;
+            background-color: #050505;
+            font-family: 'Tajawal', sans-serif;
+            overflow: hidden;
+            color: white;
+            touch-action: none;
+        }
+        canvas {
+            display: block;
+        }
+        #ui {
+            position: absolute;
+            top: 20px;
+            width: 100%;
+            display: flex;
+            justify-content: space-between;
+            padding: 0 20px;
+            pointer-events: none;
+            z-index: 10;
+        }
+        #overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.9);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+            text-align: center;
+        }
+        .btn-action {
+            background: #00ff88;
+            color: #000;
+            padding: 12px 40px;
+            font-size: 1.2rem;
+            font-weight: bold;
+            border-radius: 50px;
+            cursor: pointer;
+            box-shadow: 0 0 20px rgba(0, 255, 136, 0.5);
+        }
+        .controls-hint {
+            position: absolute;
+            bottom: 20px;
+            width: 100%;
+            text-align: center;
+            color: rgba(255,255,255,0.5);
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <div class="text-xl">المستوى: <span id="level-val" class="text-green-400">1</span></div>
+        <div class="text-xl">الحالة: <span id="status-val" class="text-red-500">جاري البحث عن الهدف...</span></div>
+    </div>
+
+    <div id="overlay">
+        <h1 class="text-5xl font-bold mb-4 text-green-400">عاكس النيون</h1>
+        <p class="text-gray-300 mb-6 px-10">قم بسحب وتدوير المرايا لتوجيه شعاع الليزر نحو الهدف المتوهج.</p>
+        <div class="btn-action" onclick="closeOverlay()">ابدأ التحدي</div>
+    </div>
+
+    <div class="controls-hint">اسحب المرآة لتحريكها، وانقر لتدويرها</div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const levelVal = document.getElementById('level-val');
+        const statusVal = document.getElementById('status-val');
+        const overlay = document.getElementById('overlay');
+
+        let level = 1;
+        let laserSource = { x: 50, y: 50, angle: 0.5 };
+        let target = { x: 0, y: 0, radius: 25 };
+        let mirrors = [];
+        let selectedMirror = null;
+        let isDragging = false;
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            initLevel();
+        }
+
+        function initLevel() {
+            // Laser starting position
+            laserSource = { x: 50, y: canvas.height / 2, angle: 0 };
+            
+            // Target position
+            target.x = canvas.width - 80;
+            target.y = Math.random() * (canvas.height - 200) + 100;
+
+            // Generate Mirrors based on level
+            mirrors = [];
+            const mirrorCount = Math.min(level + 1, 5);
+            for(let i=0; i<mirrorCount; i++) {
+                mirrors.push({
+                    x: 200 + (i * 150),
+                    y: canvas.height / 2 + (Math.random() * 200 - 100),
+                    angle: Math.random() * Math.PI,
+                    length: 80,
+                    width: 6
+                });
+            }
+        }
+
+        window.addEventListener('resize', resize);
+        resize();
+
+        function closeOverlay() {
+            overlay.style.display = 'none';
+            requestAnimationFrame(gameLoop);
+        }
+
+        function drawMirror(m, isSelected) {
+            ctx.save();
+            ctx.translate(m.x, m.y);
+            ctx.rotate(m.angle);
+            
+            // Mirror Body
+            ctx.shadowBlur = isSelected ? 20 : 5;
+            ctx.shadowColor = isSelected ? '#fff' : '#00f2ff';
+            ctx.fillStyle = isSelected ? '#fff' : '#00f2ff';
+            ctx.fillRect(-m.length/2, -m.width/2, m.length, m.width);
+            
+            // Mirror Backing
+            ctx.fillStyle = '#111';
+            ctx.fillRect(-m.length/2, m.width/2, m.length, 2);
+            
+            ctx.restore();
+        }
+
+        function drawLaser() {
+            let currentX = laserSource.x;
+            let currentY = laserSource.y;
+            let currentAngle = laserSource.angle;
+            let hitTarget = false;
+
+            ctx.beginPath();
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = '#ff0055';
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = '#ff0055';
+            ctx.moveTo(currentX, currentY);
+
+            for (let bounce = 0; bounce < 10; bounce++) {
+                let nextX = currentX + Math.cos(currentAngle) * 2000;
+                let nextY = currentY + Math.sin(currentAngle) * 2000;
+                
+                let closestDist = Infinity;
+                let collisionPoint = null;
+                let reflectionAngle = null;
+
+                // Check mirrors
+                mirrors.forEach(m => {
+                    const x1 = m.x - Math.cos(m.angle) * (m.length/2);
+                    const y1 = m.y - Math.sin(m.angle) * (m.length/2);
+                    const x2 = m.x + Math.cos(m.angle) * (m.length/2);
+                    const y2 = m.y + Math.sin(m.angle) * (m.length/2);
+
+                    const intersect = getIntersection(currentX, currentY, nextX, nextY, x1, y1, x2, y2);
+                    if (intersect) {
+                        const d = Math.hypot(intersect.x - currentX, intersect.y - currentY);
+                        if (d < closestDist && d > 0.1) {
+                            closestDist = d;
+                            collisionPoint = intersect;
+                            // Calculate reflection
+                            const mirrorNormal = m.angle + Math.PI/2;
+                            reflectionAngle = 2 * m.angle - currentAngle;
+                        }
+                    }
+                });
+
+                // Check Target
+                const targetIntersect = getCircleIntersection(currentX, currentY, nextX, nextY, target.x, target.y, target.radius);
+                if (targetIntersect) {
+                    const d = Math.hypot(targetIntersect.x - currentX, targetIntersect.y - currentY);
+                    if (d < closestDist) {
+                        closestDist = d;
+                        collisionPoint = targetIntersect;
+                        hitTarget = true;
+                        reflectionAngle = null;
+                    }
+                }
+
+                if (collisionPoint) {
+                    ctx.lineTo(collisionPoint.x, collisionPoint.y);
+                    if (reflectionAngle !== null) {
+                        currentX = collisionPoint.x;
+                        currentY = collisionPoint.y;
+                        currentAngle = reflectionAngle;
+                    } else {
+                        break;
+                    }
+                } else {
+                    ctx.lineTo(nextX, nextY);
+                    break;
+                }
+            }
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+
+            if (hitTarget) {
+                statusVal.innerText = "تمت الإصابة! استعد...";
+                statusVal.className = "text-green-400";
+                setTimeout(() => {
+                    if (hitTarget) {
+                        level++;
+                        levelVal.innerText = level;
+                        initLevel();
+                        statusVal.innerText = "جاري البحث عن الهدف...";
+                        statusVal.className = "text-red-500";
+                    }
+                }, 1500);
+            }
+        }
+
+        // Math Helpers
+        function getIntersection(x1, y1, x2, y2, x3, y3, x4, y4) {
+            const den = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
+            if (den === 0) return null;
+            const t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / den;
+            const u = -((x1 - x2) * (y1 - y3) - (y1 - y2) * (x1 - x3)) / den;
+            if (t > 0 && t < 1 && u > 0 && u < 1) {
+                return { x: x1 + t * (x2 - x1), y: y1 + t * (y2 - y1) };
+            }
+            return null;
+        }
+
+        function getCircleIntersection(x1, y1, x2, y2, cx, cy, r) {
+            const dx = x2 - x1;
+            const dy = y2 - y1;
+            const fx = x1 - cx;
+            const fy = y1 - cy;
+            const a = dx * dx + dy * dy;
+            const b = 2 * (fx * dx + fy * dy);
+            const c = (fx * fx + fy * fy) - r * r;
+            let discriminant = b * b - 4 * a * c;
+            if (discriminant < 0) return null;
+            discriminant = Math.sqrt(discriminant);
+            const t1 = (-b - discriminant) / (2 * a);
+            if (t1 >= 0 && t1 <= 1) return { x: x1 + t1 * dx, y: y1 + t1 * dy };
+            return null;
+        }
+
+        // Input Logic
+        canvas.addEventListener('mousedown', e => {
+            const rect = canvas.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left;
+            const mouseY = e.clientY - rect.top;
+
+            selectedMirror = mirrors.find(m => Math.hypot(m.x - mouseX, m.y - mouseY) < 40);
+            if (selectedMirror) {
+                isDragging = true;
+                // Rotate on click if not dragging much
+                selectedMirror.clickX = mouseX;
+                selectedMirror.clickY = mouseY;
+            }
+        });
+
+        window.addEventListener('mousemove', e => {
+            if (isDragging && selectedMirror) {
+                const rect = canvas.getBoundingClientRect();
+                selectedMirror.x = e.clientX - rect.left;
+                selectedMirror.y = e.clientY - rect.top;
+            }
+        });
+
+        window.addEventListener('mouseup', e => {
+            if (isDragging && selectedMirror) {
+                const rect = canvas.getBoundingClientRect();
+                const mouseX = e.clientX - rect.left;
+                const mouseY = e.clientY - rect.top;
+                // If moved very little, rotate it
+                if (Math.hypot(mouseX - selectedMirror.clickX, mouseY - selectedMirror.clickY) < 5) {
+                    selectedMirror.angle += Math.PI / 8;
+                }
+            }
+            isDragging = false;
+        });
+
+        // Touch Support
+        canvas.addEventListener('touchstart', e => {
+            const touch = e.touches[0];
+            const rect = canvas.getBoundingClientRect();
+            const mouseX = touch.clientX - rect.left;
+            const mouseY = touch.clientY - rect.top;
+            selectedMirror = mirrors.find(m => Math.hypot(m.x - mouseX, m.y - mouseY) < 50);
+            if (selectedMirror) {
+                isDragging = true;
+                selectedMirror.clickX = mouseX;
+                selectedMirror.clickY = mouseY;
+            }
+            e.preventDefault();
+        }, {passive: false});
+
+        canvas.addEventListener('touchmove', e => {
+            if (isDragging && selectedMirror) {
+                const touch = e.touches[0];
+                const rect = canvas.getBoundingClientRect();
+                selectedMirror.x = touch.clientX - rect.left;
+                selectedMirror.y = touch.clientY - rect.top;
+            }
+            e.preventDefault();
+        }, {passive: false});
+
+        canvas.addEventListener('touchend', e => {
+            if (isDragging && selectedMirror) {
+                const touch = e.changedTouches[0];
+                const rect = canvas.getBoundingClientRect();
+                const mouseX = touch.clientX - rect.left;
+                const mouseY = touch.clientY - rect.top;
+                if (Math.hypot(mouseX - selectedMirror.clickX, mouseY - selectedMirror.clickY) < 10) {
+                    selectedMirror.angle += Math.PI / 8;
+                }
+            }
+            isDragging = false;
+        });
+
+        function gameLoop() {
+            ctx.fillStyle = '#050505';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Draw Target
+            ctx.shadowBlur = 20 + Math.sin(Date.now()/200)*10;
+            ctx.shadowColor = '#00ff88';
+            ctx.strokeStyle = '#00ff88';
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.arc(target.x, target.y, target.radius, 0, Math.PI*2);
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+
+            // Draw Source
+            ctx.fillStyle = '#ff0055';
+            ctx.fillRect(laserSource.x - 10, laserSource.y - 15, 20, 30);
+
+            // Draw Laser
+            drawLaser();
+
+            // Draw Mirrors
+            mirrors.forEach(m => drawMirror(m, m === selectedMirror));
+
+            requestAnimationFrame(gameLoop);
+        }
+
+    </script>
+</body>
+</html>
